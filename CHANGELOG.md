@@ -1,3 +1,11 @@
+# v1.9.24 (2026-11-28)
+
+## Changes
+
+- Fix punctuation keys typing as other keys (#60)
+- Fix publish workflow and allow re-publishing a release (#53)
+
+
 # v1.9.23 (2026-11-26)
 
 ## Changes
