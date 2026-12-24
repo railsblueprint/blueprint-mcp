@@ -43,9 +43,11 @@ export class BlueprintMCP {
   constructor(options = {}) {
     this.#debug = options.debug || false;
 
-    this.#proc = spawn('npx', ['@railsblueprint/blueprint-mcp', '--script-mode'], {
-      stdio: ['pipe', 'pipe', this.#debug ? 'inherit' : 'ignore']
-    });
+    const stdio = ['pipe', 'pipe', this.#debug ? 'inherit' : 'ignore'];
+    // On Windows npx is npx.cmd, which Node starts only through a shell
+    this.#proc = process.platform === 'win32'
+      ? spawn('npx @railsblueprint/blueprint-mcp --script-mode', { shell: true, stdio })
+      : spawn('npx', ['@railsblueprint/blueprint-mcp', '--script-mode'], { stdio });
 
     this.#rl = createInterface({
       input: this.#proc.stdout,
