@@ -278,10 +278,28 @@ export class WebSocketConnection {
       // Get connection URL (handles PRO vs Free mode)
       const url = await this.getConnectionUrl();
 
+      // Free mode: open the WebSocket only once the local server answers.
+      // Firefox delays every new WebSocket to a host and port whose earlier
+      // attempts failed, by a backoff that grows to 60 s
+      // (network.websocket.delay-failed-reconnects), so retrying with
+      // WebSockets while the server is passive made the first attempt
+      // after `enable` wait up to a minute (issue #63). A refused fetch()
+      // is not counted by that backoff.
+      const listening = this.isPro || await this._isServerListening(url);
+
       // Superseded by a newer connect() or a disconnect() while resolving
       // the URL — abort without touching the current state
       if (generation !== this._connectGeneration || this.socket) {
         this.logger.log('[WebSocket] Connect attempt superseded, aborting');
+        return;
+      }
+
+      if (!listening) {
+        this.logger.log('[WebSocket] MCP server not listening yet');
+        if (this.iconManager) {
+          await this.iconManager.setGlobalIcon('normal', 'Disconnected from MCP server');
+        }
+        this._scheduleReconnect();
         return;
       }
       this.connectionUrl = url; // Store for logging
@@ -305,6 +323,24 @@ export class WebSocketConnection {
 
       // Schedule reconnect
       this._scheduleReconnect();
+    }
+  }
+
+  /**
+   * True when the local MCP server accepts connections on the WebSocket's
+   * port. Any HTTP answer counts; no-cors needs neither CORS headers nor
+   * host permissions, so only a network error (nothing listening) fails.
+   */
+  async _isServerListening(wsUrl) {
+    try {
+      await fetch(wsUrl.replace(/^ws/, 'http'), {
+        mode: 'no-cors',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(3000)
+      });
+      return true;
+    } catch {
+      return false;
     }
   }
 
