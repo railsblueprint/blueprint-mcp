@@ -26,6 +26,7 @@ PRO Mode with multiple browsers:
     bp.enable(client_id='my-script', auto_connect='Chrome')
 """
 
+import shutil
 import subprocess
 import json
 import sys
@@ -44,8 +45,10 @@ class BlueprintMCP:
         """
         self._debug = debug
         self._id = 0
+        # On Windows npx is npx.cmd, which a bare 'npx' does not find
+        npx = shutil.which('npx') or 'npx'
         self._proc = subprocess.Popen(
-            ['npx', '@railsblueprint/blueprint-mcp', '--script-mode'],
+            [npx, '@railsblueprint/blueprint-mcp', '--script-mode'],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=None if debug else subprocess.DEVNULL,
