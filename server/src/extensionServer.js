@@ -30,6 +30,7 @@ class ExtensionServer {
     this._browserType = 'chrome'; // Browser type: 'chrome' or 'firefox'
     this._buildTimestamp = null; // Extension build timestamp
     this._pingInterval = null; // Ping interval to keep connection alive
+    this._connectWait = 60000; // How long a command waits for the extension, which retries every 5 s (ms)
   }
 
   /**
@@ -220,8 +221,12 @@ class ExtensionServer {
    * Send a command to the extension and wait for response
    */
   async sendCommand(method, params = {}, timeout = 30000) {
-    if (!this._extensionWs || this._extensionWs.readyState !== 1) {
-      throw new Error('Extension not connected. Please click the extension icon and click "Connect".');
+    const deadline = Date.now() + this._connectWait;
+    while (this._wss && !this.isConnected() && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (!this.isConnected()) {
+      throw new Error('Extension not connected. No click is needed, it connects by itself: check that the browser is open and the extension is enabled, then retry.');
     }
 
     const id = Math.random().toString(36).substring(7);
