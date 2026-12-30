@@ -5,6 +5,8 @@
  * Uses Transport abstraction to send commands to extension.
  */
 
+const { uploadFiles } = require('./fileUpload');
+
 function debugLog(...args) {
   if (global.DEBUG_MODE) {
     console.error('[UnifiedBackend]', ...args);
@@ -2595,8 +2597,23 @@ class UnifiedBackend {
               }
             });
 
-            if (!evalResult.result || !evalResult.result.objectId) {
-              throw new Error(`File input element not found: ${action.selector}`);
+            if (!evalResult.result?.objectId) {
+              // Either the element is missing or the browser has no remote
+              // objects (Firefox): there the extension sets the files itself
+              try {
+                await uploadFiles(this._transport, processedSelector, files);
+              } catch (error) {
+                const unsupported = error.message.includes('Unknown command: fileUploadBegin');
+                if (unsupported && !evalResult.exceptionDetails) {
+                  throw new Error('This version of the browser extension cannot upload files. Update it and try again.');
+                }
+                if (unsupported || error.message.includes('File input element not found')) {
+                  throw new Error(`File input element not found: ${action.selector}`);
+                }
+                throw error;
+              }
+              result = `Uploaded ${files.length} file(s) to ${action.selector}`;
+              break;
             }
 
             // Get the backend node ID
