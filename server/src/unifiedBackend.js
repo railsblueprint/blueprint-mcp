@@ -14,6 +14,17 @@ function debugLog(...args) {
 // One wording for the no-tab-attached state everywhere it is rendered
 const NO_TAB_ATTACHED_TEXT = `No tab attached. Use \`browser_tabs action='attach'\` to attach a tab first.`;
 
+// Compiles only, never runs the code
+function isValidScript(code) {
+  const { Script } = require('vm');
+  try {
+    new Script(code);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Headers arrive in two shapes: CDP entries carry a name->value object,
 // webRequest entries carry an array of {name, value} (or binaryValue for
 // non-UTF-8 bytes). Normalize to the object shape so every consumer —
@@ -3822,12 +3833,13 @@ class UnifiedBackend {
   async _handleEvaluate(args, options = {}) {
     const expression = args.function || args.expression;
 
-    // If expression looks like a function definition, wrap and call it
+    // If the code may be a function definition, call it. An IIFE looks the
+    // same from its start, so its value is called only if it is a function.
     // Match: () => ..., function() {...}, async () => ..., etc.
-    const isFunctionExpression = /^\s*(async\s+)?\([^)]*\)\s*=>|^\s*function\s*\(/.test(expression);
-    const finalExpression = (args.function || isFunctionExpression)
-      ? `(${expression})()`
-      : expression;
+    const mayBeFunction = /^\s*(async\s+)?\([^)]*\)\s*=>|^\s*function\s*\(/.test(expression);
+    const call = `(v => typeof v === 'function' ? v() : v)(${expression?.replace(/[;\s]+$/, '')}\n)`;
+    // Several statements after an IIFE are not one expression: run them as they are
+    const finalExpression = args.function || (mayBeFunction && isValidScript(call)) ? call : expression;
 
     const result = await this._transport.sendCommand('forwardCDPCommand', {
       method: 'Runtime.evaluate',

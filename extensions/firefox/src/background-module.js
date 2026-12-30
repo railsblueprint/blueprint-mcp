@@ -59,7 +59,9 @@ reportFatalInit((async () => {
  * Uses MAIN world to execute arbitrary code without CSP restrictions
  *
  * @param {number} tabId - Tab ID
- * @param {object} options - Script options {code: string}
+ * @param {object} options - Script options {code: string, throwErrors: boolean}
+ *   throwErrors: throw what the code threw, or why it could not run. Firefox
+ *   reports it only as a property of the result
  * @returns {Promise<Array>} Array of execution results
  */
 async function executeScript(tabId, options) {
@@ -75,6 +77,11 @@ async function executeScript(tabId, options) {
       },
       args: [options.code]
     });
+
+    const error = results[0]?.error;
+    if (options.throwErrors && error) {
+      throw error;
+    }
 
     // Return results in the same format as old tabs.executeScript
     return results.map(r => r.result);
@@ -397,7 +404,8 @@ async function handleCDPCommand(params) {
         }
 
         const results = await executeScript(attachedTabId, {
-          code: expression
+          code: expression,
+          throwErrors: true
         });
 
         const result = results && results[0];
@@ -409,14 +417,16 @@ async function handleCDPCommand(params) {
           }
         };
       } catch (error) {
+        const message = error?.message ?? String(error);
         return {
+          result: { type: 'undefined' },
           exceptionDetails: {
             exception: {
               type: 'object',
               subtype: 'error',
-              description: error.message
+              description: message
             },
-            text: error.message
+            text: message
           }
         };
       }
