@@ -15,6 +15,7 @@ import { NetworkTracker } from '../shared/handlers/network.js';
 import { registerCaptureCommandHandlers, registerTabCleanup } from '../shared/handlers/captureCommands.js';
 import { DialogHandler } from '../shared/handlers/dialogs.js';
 import { ConsoleHandler } from '../shared/handlers/console.js';
+import { registerFileUploadHandlers } from '../shared/handlers/fileUpload.js';
 import { createBrowserAdapter } from '../shared/adapters/browser.js';
 import { wrapWithUnwrap, shouldUnwrap } from '../shared/utils/unwrap.js';
 import { setupInstallHandler } from '../shared/handlers/install.js';
@@ -268,6 +269,13 @@ step('capture commands', () => registerCaptureCommandHandlers(wsConnection, {
   tabHandlers,
   networkTracker,
   consoleHandler,
+  logger
+}));
+
+// Firefox has no DOM.setFileInputFiles
+step('file upload commands', () => registerFileUploadHandlers(wsConnection, {
+  browserAPI: browser,
+  tabHandlers,
   logger
 }));
 
