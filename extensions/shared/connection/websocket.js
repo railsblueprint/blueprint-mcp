@@ -11,7 +11,19 @@ import { isTrustedRelayUrl } from '../utils/trust.js';
  * Manages WebSocket connections with auto-reconnect, authentication, and message routing
  */
 export class WebSocketConnection {
-  constructor(browserAPI, logger, iconManager, buildTimestamp = null) {
+  /**
+   * @param {object} options
+   * @param {number} options.keepAwakeMs - While connected, call an extension
+   *   API this often. Firefox suspends a background page after 30 s without
+   *   extension events or API calls, and an open WebSocket does not count:
+   *   the suspension closes the connection and drops the attached tab and
+   *   the captured console and network data. 0 (default): never
+   * @param {function} options.getAttachedTabId - When given, the handshake
+   *   says which tab is attached, so that a server that already knew this
+   *   extension does not go on showing a tab it no longer has
+   */
+  constructor(browserAPI, logger, iconManager, buildTimestamp = null,
+    { keepAwakeMs = 0, getAttachedTabId = null } = {}) {
     this.browser = browserAPI;
     this.logger = logger;
     this.iconManager = iconManager;
@@ -25,6 +37,9 @@ export class WebSocketConnection {
     this.reconnectTimeout = null;
     this.reconnectDelay = 5000; // 5 seconds
     this.tokenRefreshTimer = null; // Periodic token refresh check
+    this.keepAwakeMs = keepAwakeMs;
+    this.keepAwakeTimer = null;
+    this.getAttachedTabId = getAttachedTabId;
 
     // Command handler map - will be set by the consumer
     this.commandHandlers = new Map();
@@ -156,6 +171,20 @@ export class WebSocketConnection {
       this.tokenRefreshTimer = null;
       this.logger.log('[WebSocket] Stopped periodic token refresh check');
     }
+  }
+
+  _startKeepAwake() {
+    this._stopKeepAwake();
+    if (this.keepAwakeMs) {
+      this.keepAwakeTimer = setInterval(() => {
+        this.browser.runtime.getPlatformInfo().catch(() => {});
+      }, this.keepAwakeMs);
+    }
+  }
+
+  _stopKeepAwake() {
+    clearInterval(this.keepAwakeTimer);
+    this.keepAwakeTimer = null;
   }
 
   /**
@@ -329,8 +358,9 @@ export class WebSocketConnection {
     this.isConnected = false;
 
     // The unbound close event can no longer reach _handleClose, so the
-    // token refresh timer is stopped here
+    // timers are stopped here
     this.stopTokenRefreshTimer();
+    this._stopKeepAwake();
     this._markSessionLost();
 
     // Update icon manager to show disconnected state
@@ -390,6 +420,7 @@ export class WebSocketConnection {
   _handleOpen() {
     this.logger.logAlways(`Connected to ${this.connectionUrl}`);
     this.isConnected = true;
+    this._startKeepAwake();
     // Free mode: the local server accepting the socket IS the session —
     // it sends no unsolicited frame to wait for. A refusal (duplicate
     // extension) arrives as an error frame and rolls this back.
@@ -417,7 +448,8 @@ export class WebSocketConnection {
         type: 'handshake',
         browser: this._getBrowserName(),
         version: this.browser.runtime.getManifest().version,
-        buildTimestamp: this.buildTimestamp
+        buildTimestamp: this.buildTimestamp,
+        ...(this.getAttachedTabId && { attachedTabId: this.getAttachedTabId() })
       });
     } else {
       this.logger.log('[WebSocket] PRO mode: Waiting for authenticate request from proxy...');
@@ -678,6 +710,7 @@ export class WebSocketConnection {
 
     // Stop periodic token refresh check
     this.stopTokenRefreshTimer();
+    this._stopKeepAwake();
 
     // Update icon manager
     if (this.iconManager) {

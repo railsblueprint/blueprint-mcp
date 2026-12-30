@@ -106,7 +106,7 @@ try {
 
 // Initialize all managers and handlers
 const iconManager = new IconManager(browser, logger);
-const tabHandlers = new TabHandlers(browser, logger, iconManager);
+const tabHandlers = new TabHandlers(browser, logger, iconManager, { persistAttachment: true });
 const networkTracker = new NetworkTracker(browser, logger);
 const dialogHandler = new DialogHandler(browserAdapter, logger);
 const consoleHandler = new ConsoleHandler(browserAdapter, logger);
@@ -224,8 +224,19 @@ step('tab cleanup', () => registerTabCleanup(browser, {
   logger
 }));
 
-// Initialize WebSocket connection
-const wsConnection = new WebSocketConnection(browser, logger, iconManager, buildTimestamp);
+// Initialize WebSocket connection. Firefox suspends this page after 30 s
+// without extension events or API calls, WebSocket traffic included.
+const wsConnection = new WebSocketConnection(browser, logger, iconManager, buildTimestamp, {
+  keepAwakeMs: 20000,
+  getAttachedTabId: () => tabHandlers.getAttachedTabId()
+});
+
+// Tell the server when the user closes the attached tab
+tabHandlers.setAttachedTabClosedHandler(() => {
+  if (wsConnection.isConnected) {
+    wsConnection.sendNotification('notifications/tab_info_update', { currentTab: null });
+  }
+});
 
 // Register command handlers with WebSocket connection
 wsConnection.registerCommandHandler('getTabs', async () => {
@@ -295,6 +306,19 @@ try {
   }
 } catch (error) {
   logger.logAlways('[Background] Token check failed:', error);
+}
+
+// Firefox may still suspend the page (while disconnected, or after a crash):
+// attach again to the same tab before a command can arrive. The page may have
+// navigated meanwhile, so the injected scripts are checked too, without
+// delaying the connection.
+await step('attached tab', () => tabHandlers.restoreAttachedTab());
+const restoredTabId = tabHandlers.getAttachedTabId();
+if (restoredTabId) {
+  step('injected scripts', () => Promise.all([
+    consoleHandler.injectConsoleCapture(restoredTabId),
+    dialogHandler.ensureDialogOverrides(restoredTabId)
+  ]));
 }
 
 // Start connection

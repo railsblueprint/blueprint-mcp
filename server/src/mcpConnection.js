@@ -199,7 +199,7 @@ class MCPConnection {
         }
 
         // Handle tab_info_update notification from extension (via proxy)
-        if (message.method === 'notifications/tab_info_update' && message.params?.currentTab && this.onTabInfoUpdate) {
+        if (message.method === 'notifications/tab_info_update' && message.params?.currentTab !== undefined && this.onTabInfoUpdate) {
           debugLog('Tab info update notification:', message.params.currentTab);
           this.onTabInfoUpdate(message.params.currentTab);
         }

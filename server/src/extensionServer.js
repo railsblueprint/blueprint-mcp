@@ -182,6 +182,10 @@ class ExtensionServer {
           }
 
           if (message.error) {
+            // The tab shown in the status header is gone from the extension
+            if (message.error.message?.startsWith('No tab attached') && this.onTabInfoUpdate) {
+              this.onTabInfoUpdate(null);
+            }
             pending.reject(new Error(message.error.message || JSON.stringify(message.error)));
           } else {
             pending.resolve(message.result);
@@ -196,6 +200,10 @@ class ExtensionServer {
         this._browserType = message.browser || 'chrome';
         this._buildTimestamp = message.buildTimestamp || null;
         debugLog(`Browser type detected: ${this._browserType}, Build timestamp: ${this._buildTimestamp}`);
+        // Sent by extensions whose background page can restart and lose its tab
+        if (message.attachedTabId === null && this.onTabInfoUpdate) {
+          this.onTabInfoUpdate(null);
+        }
         return;
       }
 
@@ -204,7 +212,8 @@ class ExtensionServer {
         debugLog('Received notification:', message.method);
 
         // Handle tab_info_update notification from Firefox extension
-        if (message.method === 'notifications/tab_info_update' && message.params?.currentTab && this.onTabInfoUpdate) {
+        // (currentTab null: the attached tab was closed)
+        if (message.method === 'notifications/tab_info_update' && message.params?.currentTab !== undefined && this.onTabInfoUpdate) {
           debugLog('Tab info update notification:', message.params.currentTab);
           this.onTabInfoUpdate(message.params.currentTab);
         }

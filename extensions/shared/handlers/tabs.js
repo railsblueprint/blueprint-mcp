@@ -3,12 +3,21 @@
  * Handles tab listing, creation, selection, and closing
  */
 
+// storage.session key of the attached tab (see persistAttachment)
+const ATTACHED_TAB_KEY = 'attachedTab';
+
 /**
  * Tab handlers class
  * Manages tab operations and state
  */
 export class TabHandlers {
-  constructor(browserAPI, logger, iconManager) {
+  /**
+   * @param {object} options
+   * @param {boolean} options.persistAttachment - Keep the attached tab in
+   *   storage.session, for browsers that suspend an idle background page and
+   *   lose its variables (Firefox); restoreAttachedTab() reads it back
+   */
+  constructor(browserAPI, logger, iconManager, { persistAttachment = false } = {}) {
     this.browser = browserAPI;
     this.logger = logger;
     this.iconManager = iconManager;
@@ -27,6 +36,77 @@ export class TabHandlers {
     // Injection handlers (will be set by consumer)
     this.consoleInjector = null;
     this.dialogInjector = null;
+
+    this.persistAttachment = persistAttachment;
+    this.attachedTabClosedHandler = null;
+  }
+
+  /**
+   * Set the function called when the attached tab is closed outside
+   * closeTab(), e.g. by the user
+   */
+  setAttachedTabClosedHandler(handler) {
+    this.attachedTabClosedHandler = handler;
+  }
+
+  /**
+   * Store the attached tab, or forget it when there is none. A storage
+   * failure only costs the restore after a suspension, so it never fails
+   * the command that changed the attachment.
+   */
+  async _saveAttachment() {
+    if (!this.persistAttachment) {
+      return;
+    }
+    try {
+      const { session } = this.browser.storage;
+      if (this.attachedTabId) {
+        await session.set({ [ATTACHED_TAB_KEY]: { id: this.attachedTabId, stealth: this.stealthMode } });
+      } else {
+        await session.remove(ATTACHED_TAB_KEY);
+      }
+    } catch (error) {
+      this.logger.logAlways('[TabHandlers] Could not store the attached tab:', error.message);
+    }
+  }
+
+  /**
+   * Attach again to the tab that was attached before the background page was
+   * suspended. Call it before the first command can arrive. A tab closed in
+   * the meantime is forgotten.
+   */
+  async restoreAttachedTab() {
+    const { [ATTACHED_TAB_KEY]: saved } = await this.browser.storage.session.get(ATTACHED_TAB_KEY);
+    if (!saved) {
+      return;
+    }
+
+    const allTabs = await this.getOrderedTabs();
+    const tabIndex = allTabs.findIndex(t => t.id === saved.id);
+    if (tabIndex < 0) {
+      this.logger.logAlways('[TabHandlers] The attached tab was closed during the suspension:', saved.id);
+      await this._saveAttachment();
+      return;
+    }
+
+    const tab = allTabs[tabIndex];
+    this.stealthMode = saved.stealth;
+    this.tabStealthModes[tab.id] = saved.stealth;
+    this.attachedTabId = tab.id;
+    this.attachedTabInfo = {
+      id: tab.id,
+      title: tab.title,
+      url: tab.url,
+      index: tabIndex,
+      techStack: this.techStackInfo[tab.id] || null
+    };
+
+    if (this.iconManager) {
+      this.iconManager.setAttachedTab(tab.id);
+      this.iconManager.setStealthMode(saved.stealth);
+      await this.iconManager.updateBadgeForTab();
+    }
+    this.logger.logAlways('[TabHandlers] Attached tab restored after a suspension:', tab.id);
   }
 
   /**
@@ -200,6 +280,7 @@ export class TabHandlers {
       index: tabIndex >= 0 ? tabIndex : undefined,
       techStack: this.techStackInfo[tab.id] || null
     };
+    await this._saveAttachment();
 
     // Focus the window if activating the tab (may help badge appear immediately)
     if (activate && tab.windowId) {
@@ -309,6 +390,7 @@ export class TabHandlers {
       index: tabIndex,
       techStack: this.techStackInfo[selectedTab.id] || null
     };
+    await this._saveAttachment();
 
     // Update icon manager
     if (this.iconManager) {
@@ -371,6 +453,7 @@ export class TabHandlers {
     if (wasAttached) {
       this.attachedTabId = null;
       this.attachedTabInfo = null;
+      await this._saveAttachment();
 
       // Update icon manager
       if (this.iconManager) {
@@ -397,6 +480,10 @@ export class TabHandlers {
       this.logger.log('[TabHandlers] Attached tab closed');
       this.attachedTabId = null;
       this.attachedTabInfo = null;
+      if (this.attachedTabClosedHandler) {
+        this.attachedTabClosedHandler();
+      }
+      await this._saveAttachment();
 
       // Update icon manager
       if (this.iconManager) {

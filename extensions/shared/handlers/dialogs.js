@@ -15,6 +15,21 @@ export class DialogHandler {
   }
 
   /**
+   * Set up the default dialog overrides unless the page already has some,
+   * so that a response chosen earlier is kept
+   * @param {number} tabId - Tab ID
+   */
+  async ensureDialogOverrides(tabId) {
+    const results = await this.browserAdapter.executeScript(tabId, {
+      func: () => Boolean(window.__blueprintDialogResponse),
+      world: 'MAIN'
+    });
+    if (!results?.[0]) {
+      await this.setupDialogOverrides(tabId);
+    }
+  }
+
+  /**
    * Set up dialog overrides on a tab
    * @param {number} tabId - Tab ID to inject dialog overrides into
    * @param {boolean} accept - Whether to accept dialogs (true) or dismiss (false)
